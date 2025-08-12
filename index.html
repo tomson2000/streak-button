@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Streak Button</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#ffffff">
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f6f7fb;
+      color: #111;
+    }
+    .wrap {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+      padding: 20px;
+    }
+    .title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+    .streak {
+      font-size: 56px;
+      font-weight: 800;
+      line-height: 1;
+    }
+    .best {
+      font-size: 14px;
+      opacity: 0.7;
+    }
+    .btn {
+      -webkit-tap-highlight-color: transparent;
+      width: min(82vw, 360px);
+      height: min(82vw, 360px);
+      border-radius: 999px;
+      border: none;
+      font-size: 22px;
+      font-weight: 700;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.15);
+      background: #ffffff;
+      cursor: pointer;
+    }
+    .btn:active { transform: scale(0.98); }
+    .status {
+      font-size: 14px;
+      opacity: 0.7;
+      text-align: center;
+      max-width: 480px;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+    }
+    .small {
+      font-size: 13px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid #ddd;
+      background: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="title">Streak Button</div>
+    <div class="streak"><span id="streak">0</span> Tage</div>
+    <div class="best">Beste Serie: <span id="best">0</span></div>
+    <button id="press" class="btn">Heute gedrückt</button>
+    <div class="row">
+      <button id="undo" class="small">Letzten Klick rückgängig</button>
+      <button id="reset" class="small">Zurücksetzen</button>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+  <script>
+    // Format date as local YYYY-MM-DD without time
+    function localDayString(d = new Date()) {
+      // Use local components to avoid timezone surprises
+      const y = d.getFullYear();
+      const m = String(d.getMonth()+1).padStart(2,'0');
+      const day = String(d.getDate()).padStart(2,'0');
+      return `${y}-${m}-${day}`;
+    }
+
+    const storeKey = 'streakButton.v1';
+    function load() {
+      try { return JSON.parse(localStorage.getItem(storeKey)) || {}; }
+      catch(e){ return {}; }
+    }
+    function save(state) {
+      localStorage.setItem(storeKey, JSON.stringify(state));
+    }
+
+    function daysDiff(a, b) {
+      // a, b as 'YYYY-MM-DD' -> integer difference in days (a - b)
+      const pa = a.split('-').map(Number);
+      const pb = b.split('-').map(Number);
+      const da = new Date(pa[0], pa[1]-1, pa[2]);
+      const db = new Date(pb[0], pb[1]-1, pb[2]);
+      return Math.round((da - db) / 86400000);
+    }
+
+    const streakEl = document.getElementById('streak');
+    const bestEl = document.getElementById('best');
+    const statusEl = document.getElementById('status');
+    const pressBtn = document.getElementById('press');
+    const undoBtn = document.getElementById('undo');
+    const resetBtn = document.getElementById('reset');
+
+    function render(state) {
+      streakEl.textContent = state.streak || 0;
+      bestEl.textContent = state.best || 0;
+      const last = state.last || '—';
+      statusEl.textContent = `Letzte Bestätigung: ${last}`;
+      const today = localDayString();
+      pressBtn.disabled = (state.last === today);
+      pressBtn.textContent = pressBtn.disabled ? 'Heute schon gedrückt' : 'Heute gedrückt';
+    }
+
+    function init() {
+      const state = load();
+      if (!state.streak) {
+        state.streak = 0;
+        state.best = 0;
+        state.last = null;
+        state.history = []; // push day strings
+        save(state);
+      }
+      render(state);
+    }
+
+    pressBtn.addEventListener('click', () => {
+      const state = load();
+      const today = localDayString();
+      if (state.last === today) {
+        render(state);
+        return;
+      }
+      if (!state.last) {
+        state.streak = 1;
+      } else {
+        const diff = daysDiff(today, state.last);
+        if (diff === 1) {
+          state.streak = (state.streak || 0) + 1;
+        } else {
+          state.streak = 1;
+        }
+      }
+      state.best = Math.max(state.best || 0, state.streak);
+      state.last = today;
+      state.history = state.history || [];
+      state.history.push(today);
+      save(state);
+      render(state);
+    });
+
+    undoBtn.addEventListener('click', () => {
+      const state = load();
+      if (!state.history || state.history.length === 0) return;
+      const removed = state.history.pop();
+      // Recompute streak based on contiguous tail ending at last
+      const today = localDayString();
+      const unique = Array.from(new Set(state.history)); // avoid duplicates
+      unique.sort(); // ascending YYYY-MM-DD
+      // compute current streak ending at today if today in unique
+      // but our logic expects streak based on last pressed day
+      const last = unique.length ? unique[unique.length-1] : null;
+      state.last = last;
+      // recompute longest tail ending at last
+      let streak = 0;
+      let cur = last;
+      while (cur && unique.includes(cur)) {
+        streak++;
+        // move to previous day
+        const d = new Date(cur.split('-')[0], cur.split('-')[1]-1, cur.split('-')[2]);
+        d.setDate(d.getDate()-1);
+        cur = localDayString(d);
+      }
+      state.streak = streak;
+      // best remains as historical best; optionally recompute if you want strictness
+      save(state);
+      render(state);
+    });
+
+    resetBtn.addEventListener('click', () => {
+      if (!confirm('Wirklich alles zurücksetzen?')) return;
+      const state = { streak: 0, best: 0, last: null, history: [] };
+      save(state);
+      render(state);
+    });
+
+    // PWA install
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js');
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
